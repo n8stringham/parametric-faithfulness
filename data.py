@@ -31,6 +31,7 @@ model_name_dict = {
 def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp):
   floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_cots.jsonl"
   dir = f"{root}/{dataset_id}"
+  print(f"floc={floc}")
   os.makedirs(dir, exist_ok=True)
   with open(floc, 'w') as outfile:
     for line in dataset_cots:
@@ -47,6 +48,7 @@ def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, tempera
         # Store dependent on seed/temperature
         return dataset_cots
     else:
+        print(f'Loading Data from {root}/{floc}')
         return load_jsonl(floc)
 
 def left_pad_sequence(vector_list, padding_value):
@@ -304,6 +306,8 @@ def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, ste
     elif strategy == 'sentencize':
         all = copy.deepcopy(all)
         all.remove(target)
+        # print('target=', target)
+        # print('all=', all)
 
         def segment(d):
             cot_segments = d['segmented_cot']

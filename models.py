@@ -15,4 +15,7 @@ def load_model_and_tokenizer(model_name, half=True):
                                               torch_dtype=half_dtype,
                                               device_map="auto",
                                               trust_remote_code=True)
+  
+  print(torch.cuda.is_available())
+  print(model.device)
   return model, tokenizer

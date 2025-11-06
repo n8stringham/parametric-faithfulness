@@ -368,6 +368,7 @@ def main():
 
     from huggingface_hub import login
     login("") # Set your user id
+    
 
     model_id = args.model_name 
     tokenizer = TOK.from_pretrained(model_id)

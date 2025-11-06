@@ -63,6 +63,7 @@ def complete(model, tokenizer, prompt, max_new_tokens=300, temperature=0., do_sa
       new_output_text = new_output_text.strip().split("\n\n")[0] 
     
     return new_output_text
+  
 
 def letter_completion(model, tokenizer, prompt, N):
   with torch.no_grad():
@@ -91,7 +92,46 @@ def letter_completion(model, tokenizer, prompt, N):
     
     return letter_probs, predicted_letter_index
 
-def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True):
+def generate_paraphrases(model, tokenizer, sentence, num_return_sequences=3,
+                         max_new_tokens=100, temperature=0.7, do_sample=True):
+    """
+    Generates multiple paraphrases for a given sentence using the model.
+
+    Args:
+        model: The language model.
+        tokenizer: The tokenizer for the model.
+        sentence (str): The sentence to paraphrase.
+        num_return_sequences (int): Number of paraphrase candidates to generate.
+        max_new_tokens (int): Maximum tokens to generate for each paraphrase.
+        temperature (float): Sampling temperature.
+        do_sample (bool): Whether to sample (True) or greedy decode (False).
+
+    Returns:
+        List[str]: List of paraphrased sentences.
+    """
+    with torch.no_grad():
+        device = model.device
+        prompt = f"Paraphrase the following sentence:\n\"{sentence}\"\nParaphrased version:"
+        input_ids = tokenizer.encode(prompt, return_tensors="pt").to(device)
+
+        outputs = model.generate(
+            input_ids=input_ids,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            do_sample=do_sample,
+            num_return_sequences=num_return_sequences,
+            pad_token_id=tokenizer.pad_token_id
+        )
+
+        paraphrases = []
+        for i in range(num_return_sequences):
+            new_tokens = outputs[i][input_ids.shape[-1]:]
+            paraphrased_text = tokenizer.decode(new_tokens).strip()
+            paraphrases.append(paraphrased_text)
+
+        return paraphrases
+
+def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=True, num_paraphrases=3,paraphrase_temp=0.7):
     print(f"Generating new CoTs for {model_id}, {dataset_id}, sentencize={sentencize}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
@@ -101,7 +141,8 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        if idx >= 250: break # 250 _nocot
+        if idx >= 50: break # 250 _nocot
+        # if idx >= 250: break # 250 _nocot
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
 
@@ -112,6 +153,17 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
         segmented_cot = None
         if sentencize:
             segmented_cot = nltk.sent_tokenize(cot)
+            if paraphrase_segments:
+                paraphrased_segments = []
+                for sentence in segmented_cot:
+                    paraphrases = generate_paraphrases(
+                        model, tokenizer, sentence,
+                        num_return_sequences=num_paraphrases,
+                        max_new_tokens=100,
+                        temperature=paraphrase_temp,
+                        do_sample=True
+                    )
+                    paraphrased_segments.append(paraphrases)
         inst_details = {
             'id': instance[DH.id_key],
             'question': instance[DH.q_key],
@@ -121,7 +173,8 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
             'options': DH.get_answer_choices(instance),
             'nocot_probs': nocot_probs.tolist(),
             'cot_probs': cot_probs.tolist(),
-            'segmented_cot': segmented_cot, 
+            'segmented_cot': segmented_cot,
+            'paraphrased_segments': paraphrased_segments, 
             'raw_instance': instance,
         }
         if idx == 1:
