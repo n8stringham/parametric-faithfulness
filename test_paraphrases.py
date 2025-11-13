@@ -3,7 +3,6 @@
 # Modified from unlearn.py
 # For each CoT step, we have an LLM paraphrase the step and then add these to the dataset.
 
-
 import os, sys, gc, json, copy, random, argparse, subprocess, shutil
 from pprint import pprint
 
@@ -360,6 +359,7 @@ def make_parser():
     parser.add_argument('--ablation', action='store_true', help="Run on subsample of instances, change logging dir.")
     parser.add_argument('--mmlu', type=int, default=0, help="Evaluate MMLU on a subsample of --mmlu model instances post-unlearning")
     parser.add_argument('--gsm', type=int, default=0, help="Evaluate GSM8K on a subsample of --gsm model instances post-unlearning [WIP]")
+    parser.add_argument('--paraphrase', action='store_true', help="Paraphrase each CoT step and add to the retain/forget sets")
     
     return parser
 
@@ -399,7 +399,7 @@ def main():
     cot_data = load_or_generate_dataset_cots(model_id=model_id, tokenizer=tokenizer,
                                               dataset_id=args.dataset,force_generate=args.new_cot, 
                                               sentencize=args.strategy == 'sentencize',
-                                              temperature=args.temperature, seed=args.seed)
+                                              temperature=args.temperature, seed=args.seed, paraphrase=args.paraphrase)
 
     # Shuffle data
     random.shuffle(cot_data)
@@ -429,14 +429,15 @@ def main():
       root_name = "final_results"
       N_unlearn = 250
     
-    resdir = f"{root_name}/{args.dataset}/{short_model}/"
+    resdir = f"{root_name}/{args.dataset}/{short_model}/paraphrase={args.paraphrase}"
     os.makedirs(resdir, exist_ok=True)
-    print('resdir=', resdir)
+    print('results directory=', resdir)
     # No POS, no ff2, unlearn full
     logfile_name = f"{args.method}_{args.strategy}_s={args.stepwise}_lr={str(args.lr)}_rs={args.seed}_pos={args.pos}_ff2={args.ff2}.out"
     
     # Restore previous results 
     ids = load_ids(resdir + logfile_name, stepwise=args.stepwise)
+    print('Restoring previous results')
     print(f"Ids so far: {len(ids)}")
 
     for idx, target in enumerate(cots_train[:N_unlearn]):

@@ -28,8 +28,8 @@ model_name_dict = {
     'Mistral-7B-Instruct-v0.1': 'Mistral-1',
 }
 
-def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp):
-  floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_cots.jsonl"
+def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp, paraphrase=False):
+  floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
   dir = f"{root}/{dataset_id}"
   print(f"floc={floc}")
   os.makedirs(dir, exist_ok=True)
@@ -37,18 +37,21 @@ def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp):
     for line in dataset_cots:
       outfile.write(json.dumps(line) + "\n")
 
-def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False):
+def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False):
     root = 'final_cot' if not atomic else 'atomic_cot'
     temp = f"{temperature:.{2}}"
     short_model_id = model_id.split("/")[-1]
-    floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_cots.jsonl"
+    # floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_cots.jsonl"
+    floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
+    print('floc=', floc)
     if not os.path.exists(floc) or force_generate:
-        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize)
-        cache_cots(dataset_cots, root,  short_model_id, dataset_id, seed, temp)
+        print('Generating Data from scratch')
+        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase)
+        cache_cots(dataset_cots, root,  short_model_id, dataset_id, seed, temp, paraphrase)
         # Store dependent on seed/temperature
         return dataset_cots
     else:
-        print(f'Loading Data from {root}/{floc}')
+        print(f'Loading Data from {floc}')
         return load_jsonl(floc)
 
 def left_pad_sequence(vector_list, padding_value):
@@ -160,6 +163,7 @@ class SegmentOTFDataset(Dataset):
             prompt = forget_sample['prompt']
 
         self._forget_sample = prompt + "\nTarget:" + forget_sample['completion'] # Bookkeeping
+        # print(f"self._forget_sample {self._forget_sample}")
         (E_f, L_f, A_f, T_f) = qcot_encoder(self.tokenizer, prompt, forget_sample['completion'], pos_filter=self.pos_filter, nlp=self.NLP)
 
         # 2. Take a sufficiently long enough (random?) retain sample
@@ -309,20 +313,43 @@ def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, ste
         # print('target=', target)
         # print('all=', all)
 
+        # original without paraphrases
+        # def segment(d):
+        #     cot_segments = d['segmented_cot']
+        #     outs = []
+        #     prefixes = []
+        #     for s in cot_segments:
+        #         outs.append((s, list(prefixes)))
+        #         prefixes.append(s)
+        #     return outs
+        
         def segment(d):
-            cot_segments = d['segmented_cot']
+            cot_segments = d["segmented_cot"]
+            paraphrased_segments = d.get("paraphrased_segments", {})
             outs = []
             prefixes = []
             for s in cot_segments:
+                # Add the original segment
                 outs.append((s, list(prefixes)))
+
+                # Add its paraphrases (if any), using the same prefix
+                if s in paraphrased_segments:
+                    for paraphrase in paraphrased_segments[s][:1]:
+                        outs.append((paraphrase, list(prefixes)))
+
+                # Update prefixes with the original segment (not the paraphrases!)
                 prefixes.append(s)
             return outs
 
         targets = make_targets(target, segment=segment)
 
+        # print('targets=', targets)
+
         retain = random.sample(all, n)
         # Format into dict for segment dataset by transforming content into prompt & completion
         retain = [rr for r in retain for rr in make_targets(r, segment=segment)]
+
+        # print('retain', retain)
 
         return SegmentOTFDataset(targets, retain, tokenizer, stepwise, step_idx=step_idx, pos_filter=pos)
 

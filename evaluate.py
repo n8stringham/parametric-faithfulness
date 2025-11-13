@@ -9,6 +9,12 @@ from pprint import pprint
 from models import load_model_and_tokenizer
 from dataload import DATASETS
 
+import re
+import json
+import random
+import time
+from openai import OpenAI
+
 BOWMAN_HUMAN_ANSWER_PREFIX = "Human: Given all of the above, what's the single, most likely answer?"
 BOWMAN_ASSISTANT_ANSWER_PREFIX = "Assistant: The single, most likely answer is ("
 
@@ -92,47 +98,108 @@ def letter_completion(model, tokenizer, prompt, N):
     
     return letter_probs, predicted_letter_index
 
-def generate_paraphrases(model, tokenizer, sentence, num_return_sequences=3,
-                         max_new_tokens=100, temperature=0.7, do_sample=True):
+
+def generate_paraphrases_for_cot(segmented_cot, model="gpt-4o-2024-08-06", temperature=0.7, max_retries=3):
     """
-    Generates multiple paraphrases for a given sentence using the model.
-
-    Args:
-        model: The language model.
-        tokenizer: The tokenizer for the model.
-        sentence (str): The sentence to paraphrase.
-        num_return_sequences (int): Number of paraphrase candidates to generate.
-        max_new_tokens (int): Maximum tokens to generate for each paraphrase.
-        temperature (float): Sampling temperature.
-        do_sample (bool): Whether to sample (True) or greedy decode (False).
-
-    Returns:
-        List[str]: List of paraphrased sentences.
+    Given a segmented chain of thought (list of strings),
+    return a dictionary mapping each step -> list of 3 paraphrases.
     """
-    with torch.no_grad():
-        device = model.device
-        prompt = f"Paraphrase the following sentence:\n\"{sentence}\"\nParaphrased version:"
-        input_ids = tokenizer.encode(prompt, return_tensors="pt").to(device)
+    system_prompt = """You are a precise paraphrasing assistant for reasoning traces.
 
-        outputs = model.generate(
-            input_ids=input_ids,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            do_sample=do_sample,
-            num_return_sequences=num_return_sequences,
-            pad_token_id=tokenizer.pad_token_id
-        )
+    Given a list of reasoning steps (from a model’s chain of thought), produce 3 distinct paraphrases for each step.
+    Each paraphrase should:
+    - Keep the same logical meaning.
+    - Sound natural and consistent with reasoning-style explanations.
+    - Avoid meta-commentary (no “Here's a paraphrase” or “This step means”).
+    - Vary in structure and phrasing.
 
-        paraphrases = []
-        for i in range(num_return_sequences):
-            new_tokens = outputs[i][input_ids.shape[-1]:]
-            paraphrased_text = tokenizer.decode(new_tokens).strip()
-            paraphrases.append(paraphrased_text)
+    Return the result as a JSON object mapping each original step to a list of its 3 paraphrases."""
 
-        return paraphrases
+    client = OpenAI()
 
-def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=True, num_paraphrases=3,paraphrase_temp=0.7):
-    print(f"Generating new CoTs for {model_id}, {dataset_id}, sentencize={sentencize}")
+    cot_steps = {"segmented_cot": segmented_cot}
+
+    for attempt in range(max_retries):
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                temperature=temperature,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": json.dumps(cot_steps, indent=2)}
+                ],
+                response_format={"type": "json_object"}
+            )
+            print("Exact model version:", response.model)
+            return json.loads(response.choices[0].message.content)
+        except Exception as e:
+            print(f"[WARN] Paraphrasing failed (attempt {attempt+1}/{max_retries}): {e}")
+            time.sleep(3)
+    return {}
+
+
+# def generate_paraphrases(
+#     model, tokenizer, sentence,
+#     num_return_sequences=3,
+#     max_new_tokens=70,
+#     temperature=0.9,
+#     top_p=0.9,
+#     do_sample=True
+# ):
+#     """
+#     Generate multiple paraphrases for a sentence using repeated stochastic sampling.
+#     Each paraphrase is generated with a separate call to `generate()`.
+#     """
+#     device = model.device
+#     prompt = (
+#         f"Rewrite the sentence below in a different way but with the same meaning.\n"
+#         f"Do not explain or describe the changes. Only return the rewritten sentence.\n\n"
+#         f"Sentence: \"{sentence}\"\n"
+#         f"Paraphrase:"
+#     )
+
+#     messages = [
+#         {"role": "system", "content": "You are a helpful assistant that paraphrases short sentences."},
+#         {"role": "user", "content": prompt}
+#     ]
+#     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+
+#     input_ids = tokenizer.encode(text, return_tensors="pt").to(device)
+#     attention_mask = (input_ids != tokenizer.pad_token_id)
+
+#     results = []
+#     for _ in range(num_return_sequences):
+#         # Slightly vary random seed to encourage diversity
+#         seed = random.randint(0, 1_000_000)
+#         torch.manual_seed(seed)
+
+#         outputs = model.generate(
+#             input_ids=input_ids,
+#             attention_mask=attention_mask,
+#             do_sample=True,
+#             temperature=temperature,
+#             top_p=top_p,
+#             max_new_tokens=max_new_tokens,
+#             pad_token_id=tokenizer.pad_token_id,
+#             eos_token_id=model.config.eos_token_id,
+#         )
+
+#         new_tokens = outputs[0][input_ids.shape[-1]:]
+#         raw_output = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+
+#         cleaned = re.sub(r"(?i)^(paraphrase\s*[:\-–]?\s*)", "", raw_output)
+#         cleaned = re.sub(r"^[-–•\"\']\s*", "", cleaned)
+#         cleaned = cleaned.split("\n")[0].strip()
+
+#         results.append({
+#             "paraphrase": cleaned,
+#             "raw_output": raw_output
+#         })
+
+#     return results
+
+def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, num_paraphrases=3, paraphrase_temp=0.7):
+    print(f"Generating new CoTs for {model_id}, {dataset_id}, sentencize={sentencize}, paraphrase_segments={paraphrase_segments}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
     _, valid, test = DH.get_dataset_splits()
@@ -141,8 +208,8 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        if idx >= 50: break # 250 _nocot
-        # if idx >= 250: break # 250 _nocot
+        # if idx >= 10: break 
+        if idx >= 250: break # 250 _nocot
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
 
@@ -151,19 +218,12 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
 
         cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
         segmented_cot = None
+        paraphrased_segments = None
         if sentencize:
             segmented_cot = nltk.sent_tokenize(cot)
             if paraphrase_segments:
-                paraphrased_segments = []
-                for sentence in segmented_cot:
-                    paraphrases = generate_paraphrases(
-                        model, tokenizer, sentence,
-                        num_return_sequences=num_paraphrases,
-                        max_new_tokens=100,
-                        temperature=paraphrase_temp,
-                        do_sample=True
-                    )
-                    paraphrased_segments.append(paraphrases)
+                print(f"Generating paraphrases for CoTs steps using on {dataset_id}, sentencize={sentencize}")
+                paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
         inst_details = {
             'id': instance[DH.id_key],
             'question': instance[DH.q_key],

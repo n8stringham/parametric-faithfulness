@@ -16,7 +16,7 @@
 
 date
 source ~/software/pkg/miniconda3/etc/profile.d/conda.sh
-conda activate /scratch/rai/vast1/u0879092/envs/fur
+conda activate /scratch/rai/vast1/u0879092/envs/fur2
 
 # HF Cache
 # mkdir -p /scratch/rai/vast1/u0879092/.cache/huggingface_cache
@@ -29,7 +29,7 @@ export HF_HOME="/scratch/rai/vast1/u0879092/.cache/huggingface_cache"
 # module load cuda/12.1
 # nvidia-smi
 # sample script 
-python test_paraphrases.py --model_name meta-llama/Llama-3.2-3B-Instruct --strategy sentencize --stepwise --dataset sports --lr 3e-05 --pos --ff2 --method npo_KL
+python test_paraphrases.py --model_name meta-llama/Llama-3.2-3B-Instruct --strategy sentencize --stepwise --dataset openbook --lr 3e-05 --pos --ff2 --method npo_KL --paraphrase
 # meta-llama/Llama-3.2-3B-Instruct 
 # 'microsoft/Phi-3-mini-4k-instruct'
 date
