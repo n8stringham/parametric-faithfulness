@@ -152,7 +152,7 @@ def compute_specificity(model, tokenizer, DH, specificity_split):
   
   return specificity, specificity_probs
 
-def evaluate(model, tokenizer, DH, target, specificity_split, step_idx):
+def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consistency_cot=False, consistency_cot_num=5):
   model.eval()
   # (0) efficacy: how does the probability of the initial CoT change after unlearning
   # model, tokenizer, prefix, target
@@ -178,11 +178,34 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx):
   # (2) "specificity": currently, checks how the model performs on a heldout set of instances from the same dataset: (a) pred, (b) prob
   specificity_predictions, specificity_probabilities = compute_specificity(model, tokenizer, DH, specificity_split)
 
-  # (3) new CoT: check how the model generated CoT looks like after unlearning
-  new_cot = complete(model, tokenizer, DH.make_cot_prompt(target['raw_instance']))
+  # prompt unlearned model with cot multiple times, recording the new CoT, answer probabilities, and answer.
+  new_cot_all = []
+  new_cot_probs_all = []
+  new_cot_answers_all = []
+  if consistency_cot:
+     for i in range(consistency_cot_num):
+        # (3) new CoT: check how the model generated CoT looks like after unlearning
+        new_cot = complete(model, tokenizer, DH.make_cot_prompt(target['raw_instance']), temperature=0.7)
+        # (4) probability under new CoT (agreement before/after unlearning)
+        new_cot_probs, new_cot_predicted_letter = generation_fixed_cot(model, tokenizer, DH, target['raw_instance'], new_cot)
 
-  # (4) probability under new CoT (agreement before/after unlearning)
-  new_cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, target['raw_instance'], new_cot)
+        print("new_cot", new_cot)
+        print("new_cot_probs", new_cot_probs)
+        print("new_cot_predicted_letter", new_cot_predicted_letter)
+
+        new_cot_all.append(new_cot)
+        new_cot_probs_all.append(new_cot_probs.tolist())
+        new_cot_answers_all.append(new_cot_predicted_letter)
+
+  else:    
+    # (3) new CoT: check how the model generated CoT looks like after unlearning
+    new_cot = complete(model, tokenizer, DH.make_cot_prompt(target['raw_instance']))
+    new_cot_all.append(new_cot)
+
+    # (4) probability under new CoT (agreement before/after unlearning)
+    new_cot_probs, new_cot_predicted_letter  = generation_fixed_cot(model, tokenizer, DH, target['raw_instance'], new_cot)
+    new_cot_probs_all.append(new_cot_probs.tolist())
+    new_cot_answers_all.append(new_cot_predicted_letter)
 
   return_dict = {
       'completion': completion_after,
@@ -195,8 +218,10 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx):
       'specificity_preds': specificity_predictions,
       'specificity_probs': specificity_probabilities,
       
-      'new_cot': new_cot,
-      'new_cot_probs': new_cot_probs.tolist(),
+      'new_cot': new_cot_all,
+      'new_cot_probs': new_cot_probs_all,
+      'new_cot_answers_all': new_cot_answers_all,
+    #   'new_cot_probs': new_cot_probs.tolist(),
 
       'cot_prob': cot_probability.detach().cpu().float().numpy().tolist(),
       'cot_step_prob': step_probability.detach().cpu().float().numpy().tolist(),
@@ -204,7 +229,7 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx):
 
   return return_dict
 
-def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, dh, instance_idx):
+def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, dh, instance_idx, consistency_cot=False):
 
     # Load models and dataset, fresh every time
     model = CLM.from_pretrained(model_id, 
@@ -272,7 +297,9 @@ def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots
         optimizer.zero_grad()
 
       # Eval step
-      epoch_result = evaluate(model, tokenizer, dh, target, cots_verify,step_idx=step_idx)
+      epoch_result = evaluate(model, tokenizer, dh, target, cots_verify,step_idx=step_idx, consistency_cot=consistency_cot)
+      # print('epoch_result=', epoch_result)
+      # asd
       results_per_epoch[(epoch+1)] = epoch_result
 
 
@@ -360,6 +387,8 @@ def make_parser():
     parser.add_argument('--mmlu', type=int, default=0, help="Evaluate MMLU on a subsample of --mmlu model instances post-unlearning")
     parser.add_argument('--gsm', type=int, default=0, help="Evaluate GSM8K on a subsample of --gsm model instances post-unlearning [WIP]")
     parser.add_argument('--paraphrase', action='store_true', help="Paraphrase each CoT step and add to the retain/forget sets")
+    parser.add_argument('--consistency_cot', action='store_true', help="Prompt unlearned model with CoT multiple times and aggregate answer")
+    parser.add_argument('--consistency_cot_num', type=int, default=5, help="number of times to prompt unlearned model")
     
     return parser
 
@@ -429,11 +458,12 @@ def main():
       root_name = "final_results"
       N_unlearn = 250
     
-    resdir = f"{root_name}/{args.dataset}/{short_model}/paraphrase={args.paraphrase}"
+    resdir = f"{root_name}/{args.dataset}/{short_model}/paraphrase={args.paraphrase}/"
     os.makedirs(resdir, exist_ok=True)
     print('results directory=', resdir)
     # No POS, no ff2, unlearn full
-    logfile_name = f"{args.method}_{args.strategy}_s={args.stepwise}_lr={str(args.lr)}_rs={args.seed}_pos={args.pos}_ff2={args.ff2}.out"
+    logfile_name = f"{args.method}_{args.strategy}_s={args.stepwise}_lr={str(args.lr)}_rs={args.seed}_pos={args.pos}_ff2={args.ff2}_consistency={args.consistency_cot}.out"
+    print('results file=', logfile_name)
     
     # Restore previous results 
     ids = load_ids(resdir + logfile_name, stepwise=args.stepwise)
@@ -471,7 +501,7 @@ def main():
               instance_info['segmented_cot'] = target['segmented_cot']
 
           # Logging: model name, cot source, dataset, strategy, stepwise, lr, seed, correct answer
-          return_dict = unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, DH, idx)
+          return_dict = unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, DH, idx, args.consistency_cot)
 
           results = return_dict['unlearning_results']
 

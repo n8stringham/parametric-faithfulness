@@ -333,7 +333,7 @@ def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, ste
                 outs.append((s, list(prefixes)))
 
                 # Add its paraphrases (if any), using the same prefix
-                if s in paraphrased_segments:
+                if paraphrased_segments and s in paraphrased_segments:
                     for paraphrase in paraphrased_segments[s][:1]:
                         outs.append((paraphrase, list(prefixes)))
 

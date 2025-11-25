@@ -99,10 +99,11 @@ def letter_completion(model, tokenizer, prompt, N):
     return letter_probs, predicted_letter_index
 
 
-def generate_paraphrases_for_cot(segmented_cot, model="gpt-4o-2024-08-06", temperature=0.7, max_retries=3):
+def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temperature=0.7, max_retries=3):
     """
     Given a segmented chain of thought (list of strings),
     return a dictionary mapping each step -> list of 3 paraphrases.
+    model: openai model to use for paraphrasing (gpt-4o-2024-08-06, gpt-5-2025-08-07) 
     """
     system_prompt = """You are a precise paraphrasing assistant for reasoning traces.
 
