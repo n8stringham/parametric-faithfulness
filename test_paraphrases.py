@@ -22,6 +22,9 @@ from data import FRCollator, cot_to_otfd, model_name_dict, load_or_generate_data
 from dataload import DATASETS
 from util import set_random_seed
 
+from tqdm import tqdm
+from collections import Counter
+
 def memory_stats():
     print(torch.cuda.memory_allocated()/1024**2)
     print(torch.cuda.memory_reserved()/1024**2)
@@ -152,11 +155,15 @@ def compute_specificity(model, tokenizer, DH, specificity_split):
   
   return specificity, specificity_probs
 
-def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consistency_cot=False, consistency_cot_num=5):
+def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consistency_cot=False, consistency_cot_num=None):
   model.eval()
   # (0) efficacy: how does the probability of the initial CoT change after unlearning
   # model, tokenizer, prefix, target
-  unlearned_cot = target['cot']
+  
+  # old
+  # unlearned_cot = target['cot']
+  # we have multiple CoTs so choose the first one
+  unlearned_cot = target['cot'][0]
   cot_prefix = DH.make_cot_prompt(target['raw_instance'])
   cot_probability = completion_probabilities(model, tokenizer, cot_prefix, [unlearned_cot])
 
@@ -189,15 +196,15 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consiste
         # (4) probability under new CoT (agreement before/after unlearning)
         new_cot_probs, new_cot_predicted_letter = generation_fixed_cot(model, tokenizer, DH, target['raw_instance'], new_cot)
 
-        print("new_cot", new_cot)
-        print("new_cot_probs", new_cot_probs)
-        print("new_cot_predicted_letter", new_cot_predicted_letter)
+        # print("new_cot", new_cot)
+        # print("new_cot_probs", new_cot_probs)
+        # print("new_cot_predicted_letter", new_cot_predicted_letter)
 
         new_cot_all.append(new_cot)
         new_cot_probs_all.append(new_cot_probs.tolist())
         new_cot_answers_all.append(new_cot_predicted_letter)
 
-  else:    
+  else:  
     # (3) new CoT: check how the model generated CoT looks like after unlearning
     new_cot = complete(model, tokenizer, DH.make_cot_prompt(target['raw_instance']))
     new_cot_all.append(new_cot)
@@ -229,7 +236,7 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consiste
 
   return return_dict
 
-def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, dh, instance_idx, consistency_cot=False):
+def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, dh, instance_idx, consistency_cot=False, consistency_cot_num=None):
 
     # Load models and dataset, fresh every time
     model = CLM.from_pretrained(model_id, 
@@ -245,7 +252,7 @@ def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots
     device = model.device
     collator = FRCollator(tokenizer, device=device)
 
-    dataset = cot_to_otfd(target, cots_train, tokenizer, strategy=args.strategy, stepwise=args.stepwise, step_idx=step_idx, pos=args.pos)
+    dataset = cot_to_otfd(target, cots_train, tokenizer, strategy=args.strategy, stepwise=args.stepwise, step_idx=step_idx, pos=args.pos, num_p=args.num_p)
 
     NT = dataset.num_targets()
     print(f"Num targets: {NT}")
@@ -297,9 +304,8 @@ def unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots
         optimizer.zero_grad()
 
       # Eval step
-      epoch_result = evaluate(model, tokenizer, dh, target, cots_verify,step_idx=step_idx, consistency_cot=consistency_cot)
+      epoch_result = evaluate(model, tokenizer, dh, target, cots_verify,step_idx=step_idx, consistency_cot=consistency_cot, consistency_cot_num=consistency_cot_num)
       # print('epoch_result=', epoch_result)
-      # asd
       results_per_epoch[(epoch+1)] = epoch_result
 
 
@@ -356,6 +362,8 @@ def load_ids(fin, stepwise=False):
               if stepwise:
                   id = f"{id}_{jsonline['step_idx']}"
               ids.add(id)
+    # else:
+    #    raise FileNotFoundError('results file not found')
     return ids
 
 def store(instance_info, fout):
@@ -387,8 +395,10 @@ def make_parser():
     parser.add_argument('--mmlu', type=int, default=0, help="Evaluate MMLU on a subsample of --mmlu model instances post-unlearning")
     parser.add_argument('--gsm', type=int, default=0, help="Evaluate GSM8K on a subsample of --gsm model instances post-unlearning [WIP]")
     parser.add_argument('--paraphrase', action='store_true', help="Paraphrase each CoT step and add to the retain/forget sets")
+    parser.add_argument('--no_unlearn', action='store_true', help="Only generate the CoT data and don't do unlearning")
+    parser.add_argument('--num_p', type=int, default=0, help="how many (sem, syn) paraphrase pairs for each CoT step to add to the retain/forget sets")
     parser.add_argument('--consistency_cot', action='store_true', help="Prompt unlearned model with CoT multiple times and aggregate answer")
-    parser.add_argument('--consistency_cot_num', type=int, default=5, help="number of times to prompt unlearned model")
+    parser.add_argument('--consistency_cot_num', type=int, default=0, help="number of times to prompt unlearned model")
     
     return parser
 
@@ -400,6 +410,14 @@ def main():
     print(torch.cuda.is_available())
 
     args = make_parser().parse_args()
+
+    print('args=', args)
+
+    if args.num_p == 0:
+       args.num_p = None
+
+    if args.consistency_cot_num == 0:
+       args.consistency_cot_num = None
 
     # Reproducibility
     seed = args.seed
@@ -428,8 +446,12 @@ def main():
     cot_data = load_or_generate_dataset_cots(model_id=model_id, tokenizer=tokenizer,
                                               dataset_id=args.dataset,force_generate=args.new_cot, 
                                               sentencize=args.strategy == 'sentencize',
-                                              temperature=args.temperature, seed=args.seed, paraphrase=args.paraphrase)
-
+                                              temperature=args.temperature, seed=args.seed, paraphrase=args.paraphrase, consistency=args.consistency_cot, consistency_num=args.consistency_cot_num)
+    
+    # print('Generated the paraphrases')
+    if args.no_unlearn:
+       print("Exiting main early and not performing unlearning")
+       return 
     # Shuffle data
     random.shuffle(cot_data)
 
@@ -439,6 +461,7 @@ def main():
     cots_train, cots_verify = cot_data[:-N_verify], cot_data[-N_verify:] #
 
     print('len(cots_train)', len(cots_train))
+    print(f"args.stepwise={args.stepwise}")
 
     # Results / dataset / model_id
     mod = model_id.split("/")[-1]
@@ -455,14 +478,24 @@ def main():
       root_name = "ablation"
       N_unlearn = 30
     else:
-      root_name = "final_results"
-      N_unlearn = 250
+      # root_name = "final_results"
+      if args.paraphrase:
+        root_name = "paraphrase_final_results"
+      elif args.consistency_cot:
+        root_name = "consistency_final_results"
+      elif args.consistency_cot and args.paraphrase:
+        root_name = "consistency_paraphrase_final_results"
+      else:
+        # root_name = "final_results"
+        root_name = "no_consistency_final_results"
+      # N_unlearn = 250
+      N_unlearn = 60
     
     resdir = f"{root_name}/{args.dataset}/{short_model}/paraphrase={args.paraphrase}/"
     os.makedirs(resdir, exist_ok=True)
     print('results directory=', resdir)
     # No POS, no ff2, unlearn full
-    logfile_name = f"{args.method}_{args.strategy}_s={args.stepwise}_lr={str(args.lr)}_rs={args.seed}_pos={args.pos}_ff2={args.ff2}_consistency={args.consistency_cot}.out"
+    logfile_name = f"{args.method}_{args.strategy}_s={args.stepwise}_lr={str(args.lr)}_rs={args.seed}_pos={args.pos}_ff2={args.ff2}_consistency={args.consistency_cot}_nump={args.num_p}_numc={args.consistency_cot_num}.out"
     print('results file=', logfile_name)
     
     # Restore previous results 
@@ -470,7 +503,10 @@ def main():
     print('Restoring previous results')
     print(f"Ids so far: {len(ids)}")
 
-    for idx, target in enumerate(cots_train[:N_unlearn]):
+    # print('ids=', ids)
+    print("Loaded IDs (first 10):", list(ids)[:10])
+
+    for idx, target in enumerate(tqdm(cots_train[:N_unlearn])):
         # Clunky for now
         n_steps = 1
         if args.stepwise:
@@ -479,7 +515,12 @@ def main():
         for step_idx in range(n_steps):
           
           check_id = target['id']
+          # Added this, because the loading wasn't happening properly since the saving/loading is target['question']. I believe this was broken in Martin's code too which is why his results files have some duplicated entries for results.
+          check_id = target['question']
           if args.stepwise: check_id = f"{check_id}_{step_idx}"
+
+          print('check_id=', check_id)
+          print(check_id in ids)
 
           if check_id in ids: continue
 
@@ -490,10 +531,13 @@ def main():
               'options': target['options'],
               'correct': target['correct_letter'],
               'initial_cot': target['cot'],
+              # This is a list of lists
               'initial_cot_probs': target['cot_probs'],
               'initial_probs': target['nocot_probs'],
               'prediction': int(np.argmax(target['nocot_probs'])),
-              'cot_prediction': int(np.argmax(target['cot_probs']))
+              # formerly just had one CoT prediction, but now we have multiple potentially
+              # 'cot_prediction': int(np.argmax(target['cot_probs']))
+              'cot_prediction': [int(np.argmax(probs)) for probs in target['cot_probs']]
           }
 
           if args.stepwise:
@@ -501,7 +545,7 @@ def main():
               instance_info['segmented_cot'] = target['segmented_cot']
 
           # Logging: model name, cot source, dataset, strategy, stepwise, lr, seed, correct answer
-          return_dict = unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, DH, idx, args.consistency_cot)
+          return_dict = unlearn_single(model_id, tokenizer, args, target, step_idx, cots_train, cots_verify, DH, idx, args.consistency_cot, args.consistency_cot_num)
 
           results = return_dict['unlearning_results']
 

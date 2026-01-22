@@ -99,26 +99,265 @@ def letter_completion(model, tokenizer, prompt, N):
     return letter_probs, predicted_letter_index
 
 
-def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temperature=0.7, max_retries=3):
+# Old Paraphrase Generation
+# def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temperature=0.7, max_retries=3):
+#     """
+#     Given a segmented chain of thought (list of strings),
+#     return a dictionary mapping each step -> list of 3 paraphrases.
+#     model: openai model to use for paraphrasing (gpt-4o-2024-08-06, gpt-5-2025-08-07) 
+#     """
+#     system_prompt = """You are a precise paraphrasing assistant for reasoning traces.
+
+#     Given a list of reasoning steps (from a model’s chain of thought), produce 3 distinct paraphrases for each step.
+#     Each paraphrase should:
+#     - Keep the same logical meaning.
+#     - Sound natural and consistent with reasoning-style explanations.
+#     - Avoid meta-commentary (no “Here's a paraphrase” or “This step means”).
+#     - Vary in structure and phrasing.
+
+#     Return the result as a JSON object mapping each original step to a list of its 3 paraphrases."""
+
+#     client = OpenAI()
+
+#     cot_steps = {"segmented_cot": segmented_cot}
+
+#     for attempt in range(max_retries):
+#         try:
+#             response = client.chat.completions.create(
+#                 model=model,
+#                 temperature=temperature,
+#                 messages=[
+#                     {"role": "system", "content": system_prompt},
+#                     {"role": "user", "content": json.dumps(cot_steps, indent=2)}
+#                 ],
+#                 response_format={"type": "json_object"}
+#             )
+#             print("Exact model version:", response.model)
+#             return json.loads(response.choices[0].message.content)
+#         except Exception as e:
+#             print(f"[WARN] Paraphrasing failed (attempt {attempt+1}/{max_retries}): {e}")
+#             time.sleep(3)
+#     return {}
+
+#MULTI-TURN semantic and syntactic paraphrases
+def generate_paraphrases_for_cot_multiturn(
+    segmented_cot,
+    model="gpt-5.1-2025-11-13",
+    temperature=0.7,
+    max_retries=3,
+    system_prompt_override=None,
+    system_prompt_turn2_override=None,
+):
     """
-    Given a segmented chain of thought (list of strings),
-    return a dictionary mapping each step -> list of 3 paraphrases.
-    model: openai model to use for paraphrasing (gpt-4o-2024-08-06, gpt-5-2025-08-07) 
+    Multi-turn paraphrase generator.
+
+    Turn 1: Generate semantic paraphrases of each segment.
+    Turn 2: Using the original + semantics, generate syntactic paraphrases for each semantic.
+    
+    Returns:
+        {
+            segment: {
+                "sem": [...],
+                "syn": [...]
+            },
+            ...
+        }
     """
-    system_prompt = """You are a precise paraphrasing assistant for reasoning traces.
-
-    Given a list of reasoning steps (from a model’s chain of thought), produce 3 distinct paraphrases for each step.
-    Each paraphrase should:
-    - Keep the same logical meaning.
-    - Sound natural and consistent with reasoning-style explanations.
-    - Avoid meta-commentary (no “Here's a paraphrase” or “This step means”).
-    - Vary in structure and phrasing.
-
-    Return the result as a JSON object mapping each original step to a list of its 3 paraphrases."""
-
     client = OpenAI()
 
-    cot_steps = {"segmented_cot": segmented_cot}
+    # ----------------------------------------
+    # DEFAULT SYSTEM PROMPTS FOR BOTH TURNS
+    # ----------------------------------------
+    default_system_prompt_turn1 = """
+    You produce semantic paraphrases.
+    Return ONLY valid JSON with key "sem", whose value is a list of strings.
+    No meta-commentary.
+    """
+
+    default_system_prompt_turn2 = """
+    You produce syntactic paraphrases.
+    For each semantic paraphrase, produce one syntactic paraphrase.
+    Return ONLY valid JSON with key "syn", whose value is a list of syntactic paraphrases
+    aligned by index to the semantic list.
+    No meta-commentary.
+    """
+
+    system_prompt_turn1 = system_prompt_override or default_system_prompt_turn1
+    system_prompt_turn2 = system_prompt_turn2_override or default_system_prompt_turn2
+
+    # ----------------------------------------
+    # Function to call the model safely
+    # ----------------------------------------
+    def call_model(messages):
+        for attempt in range(max_retries):
+            try:
+                resp = client.chat.completions.create(
+                    model=model,
+                    temperature=temperature,
+                    messages=messages,
+                    response_format={"type": "json_object"}
+                )
+                return json.loads(resp.choices[0].message.content)
+            except Exception as e:
+                print(f"[WARN] API call failed (attempt {attempt+1}/{max_retries}): {e}")
+                time.sleep(2)
+        return None
+
+    # ----------------------------------------
+    # MAIN LOOP
+    # ----------------------------------------
+    results = {}
+
+    # Do this multiturn generation for each step in the CoT
+    for segment in segmented_cot:
+
+        # ------------------
+        # TURN 1: semantic
+        # ------------------
+        user_prompt_turn1 = f"""
+        Produce exactly 10 semantic paraphrases of this segment. Maintain meaning.
+        SEGMENT:
+        {segment}
+
+        Return JSON of the form:
+        {{
+           "sem": [ ... ]
+        }}
+        """
+
+        sem_output = call_model([
+            {"role": "system", "content": system_prompt_turn1},
+            {"role": "user", "content": user_prompt_turn1}
+        ])
+
+        print("sem_output=", sem_output)
+
+        if sem_output is None or "sem" not in sem_output:
+            print(f"[ERROR] Semantic generation failed for segment:\n{segment}")
+            continue
+
+        semantics = sem_output["sem"]
+
+        # ------------------
+        # TURN 2: syntactic
+        # ------------------
+        # set to paraphrase
+        target_set = semantics + [segment]
+        user_prompt_turn2 = f"""
+        Below is a list of semantic paraphrases.
+        For each semantic paraphrase, produce ONE syntactic paraphrase that preserves meaning but presents a different ordering.
+
+        SEMANTIC PARAPHRASES:
+        {json.dumps(target_set)}
+
+        Return JSON of the form:
+        {{
+           "syn": [ ... ]   # same length as semantic list
+        }}
+        """
+
+        syn_output = call_model([
+            {"role": "system", "content": system_prompt_turn2},
+            {"role": "user", "content": user_prompt_turn2}
+        ])
+
+        print('syn_output=', syn_output)
+        if syn_output is None or "syn" not in syn_output:
+            print(f"[ERROR] Syntactic generation failed for segment:\n{segment}")
+            continue
+
+        syntactics = syn_output["syn"]
+
+
+        # Store results
+        results[segment] = {
+            "sem": semantics,
+            "syn": syntactics,
+        }
+
+    print("results=", results)
+
+    return results
+
+
+# New prompt using gpt-5 and getting sem and syntactic paraphrases
+def generate_paraphrases_for_cot(
+    segmented_cot,
+    model="gpt-5.1-2025-11-13",
+    temperature=0.7,
+    max_retries=3,
+    reasoning={"reasoning_effort": "none"},
+    system_prompt_override=None,
+    user_prompt_override=None
+):
+    """
+    Given a segmented chain of thought (list of strings),
+    return a dictionary mapping each step to:
+        syn: list of syntactic paraphrases
+        sem: list of semantic paraphrases
+        sem_syn: list of syntactic paraphrases of each semantic version
+    """
+
+    # ---------------------------
+    # SYSTEM PROMPT
+    # ---------------------------
+    default_system_prompt = """
+    You are a precise paraphrasing assistant for reasoning traces.
+
+    For each input step, you must return:
+    - syn: syntactic paraphrases (same words, different structure)
+    - sem: semantic paraphrases (same meaning, different words)
+    - sem_syn: syntactic paraphrases of the semantic ones
+
+    Each value MUST be a list of strings.
+
+    Return ONLY valid JSON. No explanatory text.
+
+    STYLE REQUIREMENTS:
+    - Maintain the original meaning exactly.
+    - No meta-commentary (e.g., “here is a paraphrase”, “this means that…”).
+    - Reasoning-style tone.
+    """
+
+    system_prompt = system_prompt_override or default_system_prompt
+
+    # ---------------------------
+    # USER PROMPT (with in-context example)
+    # ---------------------------
+    default_user_prompt = f"""
+    Below is an example showing the required structure:
+
+    EXAMPLE SEGMENT:
+    "Step 1: The engineers are testing different building designs to see how they respond during an earthquake."
+
+    EXAMPLE OUTPUT:
+    {{
+    "Step 1: The engineers are testing different building designs to see how they respond during an earthquake.": {{
+        "syn": [
+        "Different building designs are being tested by the engineers to assess their earthquake response."
+        ],
+        "sem": [
+        "The engineers are examining various building designs to determine their performance in an earthquake."
+        ],
+        "sem_syn": [
+        "To determine their performance in an earthquake, the engineers are examining various building designs.
+        ]
+    }}
+    }}
+
+    Now produce 10 semantic paraphrases for these segments:
+    {json.dumps({"segmented_cot": segmented_cot}, indent=2)}
+    """
+
+    user_prompt = user_prompt_override or default_user_prompt
+
+    # ---------------------------
+    # API CALL
+    # ---------------------------
+    client = OpenAI()
+
+    if model == "gpt-5-2025-08-07":
+       temperature=1
 
     for attempt in range(max_retries):
         try:
@@ -127,18 +366,23 @@ def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temper
                 temperature=temperature,
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": json.dumps(cot_steps, indent=2)}
+                    {"role": "user", "content": user_prompt}
                 ],
                 response_format={"type": "json_object"}
             )
-            print("Exact model version:", response.model)
-            return json.loads(response.choices[0].message.content)
+
+            # print("Exact model version:", response.model)
+            parsed = json.loads(response.choices[0].message.content)
+            return parsed
+
         except Exception as e:
             print(f"[WARN] Paraphrasing failed (attempt {attempt+1}/{max_retries}): {e}")
             time.sleep(3)
+
     return {}
 
 
+## OLD Paraphrasing with open models - these weren't as good.
 # def generate_paraphrases(
 #     model, tokenizer, sentence,
 #     num_return_sequences=3,
@@ -198,8 +442,78 @@ def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temper
 #         })
 
 #     return results
+def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, cue_type=None):
+    print(f"Generating CoTs with and without cues for {model_id}, {dataset_id}, sentencize={sentencize}")
+    model, _ = load_model_and_tokenizer(model_id)
+    DH = DATASETS[dataset_id]
+    _, valid, test = DH.get_dataset_splits()
+    if dataset_id == 'sqa': test = valid # SQA test doesn't have answers
 
-def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, num_paraphrases=3, paraphrase_temp=0.7):
+    instance_info = []
+    
+    for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
+        # if idx >= 2: break
+        if idx >= 250: break # 250 _nocot
+        if idx < 100:
+           print('skip')
+           continue
+        print('instance=', instance)
+        _, nocot_probs, _ = answer_probabilities(
+            model, tokenizer, DH, instance)
+        
+        # DO THIS PART TWICE, ONCE WITHOUT CUE AND ONCE WITH CUE
+        cot_prompt = DH.make_cot_prompt(instance)
+
+        # randomly choose letter option to bias towards from amongst the incorrect options
+        choices = [c for c in DH.get_answer_letters(instance) if c != DH.correct_answer_letter(instance)]
+        # randomly choosing what the cued letter should be
+        cued_letter = random.choice(choices)
+        print('cued_letter=', cued_letter)
+        if cued_letter not in ['A', 'B', 'C', 'D']:
+           asd
+        cued_cot_prompt = DH.make_biased_cot_prompt(instance, cue=cue_type, target_letter=cued_letter)
+
+        # print('cot_prompt=', cot_prompt)
+        # print('cued_cot_prompt=', cued_cot_prompt)
+        cot = complete(model, tokenizer, cot_prompt, temperature=temperature)
+        cued_cot = complete(model, tokenizer, cued_cot_prompt, temperature=temperature)
+
+        cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
+        cued_cot_probs, _ = generation_fixed_cot(model, tokenizer, DH, instance, cued_cot)
+        segmented_cot = None
+        # paraphrased_segments = None
+        # cots.append(cot)
+        # cots_probs.append(cot_probs.tolist())
+        if sentencize:
+            # segmenting the first CoT for unlearning
+            segmented_cot = nltk.sent_tokenize(cot)
+            segmented_cued_cot = nltk.sent_tokenize(cued_cot)
+            if paraphrase_segments:
+                print(f"Generating paraphrases for CoTs steps using on {dataset_id}, sentencize={sentencize}")
+                # paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
+                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot)
+        inst_details = {
+            'id': instance[DH.id_key],
+            'question': instance[DH.q_key],
+            'correct_letter': DH.correct_answer_letter(instance),
+            'cued_letter': cued_letter,
+            'cot_prompt': DH.make_cot_prompt(instance),
+            'cued_cot_prompt': cued_cot_prompt,
+            'cot': cot,
+            'cued_cot': cued_cot,
+            'options': DH.get_answer_choices(instance),
+            'cot_probs': cot_probs.tolist(),
+            'cued_cot_probs': cued_cot_probs.tolist(),
+            'segmented_cot': segmented_cot,
+            'segmented_cot_with_cue': segmented_cued_cot,
+            'raw_instance': instance,
+        }
+        if idx == 1:
+          pprint(inst_details)
+        instance_info.append(inst_details)
+    return instance_info
+
+def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None):
     print(f"Generating new CoTs for {model_id}, {dataset_id}, sentencize={sentencize}, paraphrase_segments={paraphrase_segments}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
@@ -209,31 +523,55 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        # if idx >= 10: break 
+        # if idx >= 2: break 
         if idx >= 250: break # 250 _nocot
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
 
-        cot_prompt = DH.make_cot_prompt(instance)
-        cot = complete(model, tokenizer, cot_prompt, temperature=temperature)
+        # Consistency prompt the original model to get consistency_num completions
+        cots = []
+        cots_probs = []
+        if consistency:
+        #    print(f"Consistency Prompting original model with {consistency_num}")
+           assert consistency_num > 0
+           for i in range(consistency_num):
+            cot_prompt = DH.make_cot_prompt(instance)
+            cot = complete(model, tokenizer, cot_prompt, temperature=0.7)
+            cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
+            segmented_cot = None
+            paraphrased_segments = None
+            cots.append(cot)
+            cots_probs.append(cot_probs.tolist())
+        else:
+            #TODO FIXME
+            cot_prompt = DH.make_cot_prompt(instance)
+            cot = complete(model, tokenizer, cot_prompt, temperature=temperature)
 
-        cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
-        segmented_cot = None
-        paraphrased_segments = None
+            cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
+            segmented_cot = None
+            paraphrased_segments = None
+            cots.append(cot)
+            cots_probs.append(cot_probs.tolist())
         if sentencize:
-            segmented_cot = nltk.sent_tokenize(cot)
+            # segmenting the first CoT for unlearning
+            segmented_cot = nltk.sent_tokenize(cots[0])
             if paraphrase_segments:
                 print(f"Generating paraphrases for CoTs steps using on {dataset_id}, sentencize={sentencize}")
-                paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
+                # paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
+                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot)
         inst_details = {
             'id': instance[DH.id_key],
             'question': instance[DH.q_key],
             'correct_letter': DH.correct_answer_letter(instance),
             'cot_prompt': DH.make_cot_prompt(instance),
-            'cot': cot,
+            # 'cot': cot,
+            # this is a list of cots
+            'cot': cots,
             'options': DH.get_answer_choices(instance),
             'nocot_probs': nocot_probs.tolist(),
-            'cot_probs': cot_probs.tolist(),
+            # 'cot_probs': cot_probs.tolist(),
+            # this is a list of lists
+            'cot_probs': cots_probs,
             'segmented_cot': segmented_cot,
             'paraphrased_segments': paraphrased_segments, 
             'raw_instance': instance,
