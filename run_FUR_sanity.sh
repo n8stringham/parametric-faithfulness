@@ -11,7 +11,8 @@
 ##SBATCH --qos=marasovic-gpu-np
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:h200:1
-#SBATCH --time=10:00:00
+#SBATCH --time=12:00:00
+##SBATCH --time=1:00:00
 #SBATCH --mem=100GB
 #SBATCH --requeue
 #SBATCH -o logs/FUR_sanity%j
@@ -48,12 +49,15 @@ echo "Learning rate: $LR"
 #   --ff2 \
 #   --method npo_KL \
 # #   --consistency_cot
-
+DATASET="openbook"
 python test_paraphrases.py \
   --model_name "meta-llama/Llama-3.2-3B-Instruct" \
   --strategy sentencize \
-  --dataset "openbook" \
+  --dataset $DATASET \
   --lr "3e-5" \
   --pos \
   --ff2 \
   --method npo_KL \
+
+
+  date

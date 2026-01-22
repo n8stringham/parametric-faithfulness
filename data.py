@@ -9,8 +9,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torch.nn.utils.rnn import pad_sequence
 from tqdm import tqdm
-
-from evaluate import generate_dataset_cots
+from evaluate import generate_dataset_cots, generate_dataset_cots_cues
 from segment import align_cot_to_pos
 
 
@@ -28,27 +27,60 @@ model_name_dict = {
     'Mistral-7B-Instruct-v0.1': 'Mistral-1',
 }
 
-def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp, paraphrase=False):
-  floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
-  dir = f"{root}/{dataset_id}"
+# OLD
+# def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp, paraphrase=False):
+#   floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
+#   dir = f"{root}/{dataset_id}"
+#   print(f"floc={floc}")
+#   os.makedirs(dir, exist_ok=True)
+#   with open(floc, 'w') as outfile:
+#     for line in dataset_cots:
+#       outfile.write(json.dumps(line) + "\n")
+
+def cache_cots(dataset_cots, floc):
+  dir = '/'.join(floc.split('/')[:2])
+  print(f'caching at {floc}')
   print(f"floc={floc}")
+  print('dir=', dir)
   os.makedirs(dir, exist_ok=True)
   with open(floc, 'w') as outfile:
     for line in dataset_cots:
       outfile.write(json.dumps(line) + "\n")
 
-def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False):
-    root = 'final_cot' if not atomic else 'atomic_cot'
+# Function to prompt CoT twice (with and without cue)
+def generate_dataset_cot_cues(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None, cue_type=None):
+    root = 'cued_cot' if not atomic else 'atomic_cot'
     temp = f"{temperature:.{2}}"
+    print('temp=', temp)
     short_model_id = model_id.split("/")[-1]
-    # floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_cots.jsonl"
-    floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
+    floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_cots_cue={cue_type}.jsonl"
+    if consistency:
+        floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_c={consistency}_cots.jsonl"
     print('floc=', floc)
     if not os.path.exists(floc) or force_generate:
         print('Generating Data from scratch')
-        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase)
-        cache_cots(dataset_cots, root,  short_model_id, dataset_id, seed, temp, paraphrase)
-        # Store dependent on seed/temperature
+        dataset_cots = generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num, cue_type=cue_type)
+        cache_cots(dataset_cots, floc)
+        # Store dependent on seed/temperature. That means for each run we get a new set of original model predictions and unlearning predictions. For each run we can generate 15 CoTs and then when we compute the final metrics we can look at subsets of these
+        return dataset_cots
+    else:
+        print(f'Loading Data from {floc}')
+        return load_jsonl(floc)
+
+def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None):
+    root = 'final_cot' if not atomic else 'atomic_cot'
+    temp = f"{temperature:.{2}}"
+    short_model_id = model_id.split("/")[-1]
+    floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
+    if consistency:
+        floc = f"{root}/{dataset_id}/{short_model_id}_s={seed}_t={temp}_p={paraphrase}_c={consistency}_cots.jsonl"
+    print('floc=', floc)
+    if not os.path.exists(floc) or force_generate:
+        print('Generating Data from scratch')
+        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num)
+        # cache_cots(dataset_cots, root,  short_model_id, dataset_id, seed, temp, paraphrase)
+        cache_cots(dataset_cots, floc)
+        # Store dependent on seed/temperature. That means for each run we get a new set of original model predictions and unlearning predictions. For each run we can generate 20 CoTs and then when we compute the final metrics we can look at subsets of these
         return dataset_cots
     else:
         print(f'Loading Data from {floc}')
@@ -269,14 +301,14 @@ def load_cotfiles(model='Phi-3-mini-4k-instruct', dataset='sports', root=COT_ROO
             cot_data.append(json.loads(line))
     return cot_data
 
-def make_targets(cot_dict, segment=lambda d: [(d['cot'], None)]):
+def make_targets(cot_dict, num_paraphrases=None, segment=lambda d: [(d['cot'], None)]):
     DELIM = '\n\n'
     # We want to have prompt & completion fields
     prompt = cot_dict['cot_prompt']
     ret = []
 
     # Segment into components to be unlearned
-    completions = segment(cot_dict)
+    completions = segment(cot_dict, num_paraphrases=num_paraphrases)
     for completion, prefix in completions:
         # So far, only full
         if prefix is not None:
@@ -293,7 +325,7 @@ def make_targets(cot_dict, segment=lambda d: [(d['cot'], None)]):
     return ret
 
 # strategies = full, newline, sentencize, atomic statements
-def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, step_idx=0, pos=False):
+def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, step_idx=0, pos=False, num_p=None):
     # Target cot, other cots, generate a dataset
     if strategy == 'full':
         all = copy.deepcopy(all)
@@ -323,31 +355,45 @@ def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, ste
         #         prefixes.append(s)
         #     return outs
         
-        def segment(d):
+        def segment(d, num_paraphrases=None):
             cot_segments = d["segmented_cot"]
             paraphrased_segments = d.get("paraphrased_segments", {})
             outs = []
             prefixes = []
+            print('num_paraphrases=', num_paraphrases)
             for s in cot_segments:
                 # Add the original segment
                 outs.append((s, list(prefixes)))
 
                 # Add its paraphrases (if any), using the same prefix
-                if paraphrased_segments and s in paraphrased_segments:
-                    for paraphrase in paraphrased_segments[s][:1]:
-                        outs.append((paraphrase, list(prefixes)))
-
+                if num_paraphrases and s in paraphrased_segments.keys():
+                    # last entry of syn is the syntactic paraphrase of the original step
+                    # combined has this plus n pairs of sem, syn paraphrases
+                    combined = zip(paraphrased_segments[s]["sem"], paraphrased_segments[s]["syn"])
+                    # Add syntactic paraphrase for original step
+                    outs.append((paraphrased_segments[s]["syn"][-1], list(prefixes)))
+                    # Add semantic paraphrase of original step and its respsective syntactic paraphrase up to N pairs
+                    if num_paraphrases > len(paraphrased_segments[s]["sem"]):
+                        raise ValueError("Not enough paraphrases")
+                    for i, (sem, syn) in enumerate(combined):
+                        if i < num_paraphrases:
+                            outs.append((sem, list(prefixes)))
+                            outs.append((syn, list(prefixes)))
+                        else:
+                            break
                 # Update prefixes with the original segment (not the paraphrases!)
                 prefixes.append(s)
+            # print('prefixes=', prefixes)
+            # print('outs=', outs)
+            # print('\n')
             return outs
 
-        targets = make_targets(target, segment=segment)
-
+        targets = make_targets(target, num_paraphrases=num_p, segment=segment)
         # print('targets=', targets)
 
         retain = random.sample(all, n)
         # Format into dict for segment dataset by transforming content into prompt & completion
-        retain = [rr for r in retain for rr in make_targets(r, segment=segment)]
+        retain = [rr for r in retain for rr in make_targets(r, num_paraphrases=num_p, segment=segment)]
 
         # print('retain', retain)
 
