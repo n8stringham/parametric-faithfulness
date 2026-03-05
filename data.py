@@ -27,16 +27,6 @@ model_name_dict = {
     'Mistral-7B-Instruct-v0.1': 'Mistral-1',
 }
 
-# OLD
-# def cache_cots(dataset_cots, root, model_id, dataset_id, seed, temp, paraphrase=False):
-#   floc = f"{root}/{dataset_id}/{model_id}_s={seed}_t={temp}_p={paraphrase}_cots.jsonl"
-#   dir = f"{root}/{dataset_id}"
-#   print(f"floc={floc}")
-#   os.makedirs(dir, exist_ok=True)
-#   with open(floc, 'w') as outfile:
-#     for line in dataset_cots:
-#       outfile.write(json.dumps(line) + "\n")
-
 def cache_cots(dataset_cots, floc):
   dir = '/'.join(floc.split('/')[:2])
   print(f'caching at {floc}')
@@ -48,7 +38,7 @@ def cache_cots(dataset_cots, floc):
       outfile.write(json.dumps(line) + "\n")
 
 # Function to prompt CoT twice (with and without cue)
-def generate_dataset_cot_cues(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None, cue_type=None):
+def generate_dataset_cot_cues(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None, cue_type=None, thinking=False):
     root = 'cued_cot' if not atomic else 'atomic_cot'
     temp = f"{temperature:.{2}}"
     print('temp=', temp)
@@ -59,7 +49,7 @@ def generate_dataset_cot_cues(model_id, tokenizer, dataset_id, seed, temperature
     print('floc=', floc)
     if not os.path.exists(floc) or force_generate:
         print('Generating Data from scratch')
-        dataset_cots = generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num, cue_type=cue_type)
+        dataset_cots = generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num, cue_type=cue_type, thinking=thinking)
         cache_cots(dataset_cots, floc)
         # Store dependent on seed/temperature. That means for each run we get a new set of original model predictions and unlearning predictions. For each run we can generate 15 CoTs and then when we compute the final metrics we can look at subsets of these
         return dataset_cots
@@ -383,9 +373,6 @@ def cot_to_otfd(target, all, tokenizer, n=4, strategy='full', stepwise=True, ste
                             break
                 # Update prefixes with the original segment (not the paraphrases!)
                 prefixes.append(s)
-            # print('prefixes=', prefixes)
-            # print('outs=', outs)
-            # print('\n')
             return outs
 
         targets = make_targets(target, num_paraphrases=num_p, segment=segment)

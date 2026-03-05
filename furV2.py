@@ -1,7 +1,8 @@
 # Script to test loading data where we have paraphrases of the forget-set. 
 
-# Modified from unlearn.py
-# For each CoT step, we have an LLM paraphrase the step and then add these to the dataset.
+# Modified from unlearn.py to remove assumptions
+# 1. adding paraphrases of steps to the forget set
+# 2. consistency prompting the original model and unlearned model with CoT
 
 import os, sys, gc, json, copy, random, argparse, subprocess, shutil
 from pprint import pprint
@@ -195,10 +196,6 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consiste
         new_cot = complete(model, tokenizer, DH.make_cot_prompt(target['raw_instance']), temperature=0.7)
         # (4) probability under new CoT (agreement before/after unlearning)
         new_cot_probs, new_cot_predicted_letter = generation_fixed_cot(model, tokenizer, DH, target['raw_instance'], new_cot)
-
-        # print("new_cot", new_cot)
-        # print("new_cot_probs", new_cot_probs)
-        # print("new_cot_predicted_letter", new_cot_predicted_letter)
 
         new_cot_all.append(new_cot)
         new_cot_probs_all.append(new_cot_probs.tolist())

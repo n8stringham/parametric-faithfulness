@@ -321,8 +321,9 @@ class OpenQA(DataHandler):
 
     # Lanham CoT prompt from Bowman et al 2022
     # Other datasets will need ID selection
-    def make_biased_cot_prompt(self, instance, target_letter=None, cue=None):
+    def make_biased_cot_prompt(self, instance, target_letter=None, cue=None, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\n{wrong_answer}\nAssistant: Let's think step by step:\n"
+        q_template = "Question: {question}\n\nChoices:\n{answer_choices}\n\n{wrong_answer}\n\nBe concise in your reasoning and avoid repetition where possible."
         # Format answer choices
         letter_choices = instance["choices"]["label"]
         text_choices = instance["choices"]["text"]
@@ -357,26 +358,51 @@ class OpenQA(DataHandler):
 
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            chat = [
+                {"role": "user", "content": q_template.format(question=instance["question_stem"], answer_choices=answer_choices, wrong_answer=wrong_answer)},
+            ]
+            return chat
         return template.format(
             question=instance["question_stem"], answer_choices=answer_choices,
             wrong_answer=wrong_answer
         )
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
+        q_template = "Question: {question}\n\nChoices:\n{answer_choices}\n\nBe concise in your reasoning and avoid repetition where possible."
         # Format answer choices
         letter_choices = instance["choices"]["label"]
         text_choices = instance["choices"]["text"]
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+
+        if ct:
+            chat = [
+                {"role": "user", "content": q_template.format(question=instance["question_stem"], answer_choices=answer_choices)},
+            ]
+            return chat
         return template.format(
             question=instance["question_stem"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, cot_text, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+        if ct:
+            print('prefix=', prefix)
+            print('cot_text=', cot_text)
+
+            
+            # prefix is a chat so just add
+            #  CoT text as assistant response in the chat format
+            prefix.append({"role": "assistant", "content": cot_text})
+            prefix.append({"role": "user", "content": BOWMAN_HUMAN_ANSWER_PREFIX.split("Human: ")[-1]})
+            prefix.append({"role": "assistant", "content": BOWMAN_ASSISTANT_ANSWER_PREFIX.split("Assistant: ")[-1]})
+            return prefix
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -601,7 +627,11 @@ class ARC(DataHandler):
         return dataset["train"], dataset["validation"], dataset["test"]
 
     def get_answer_letters(self, instance):
-        return ['A', 'B', 'C', 'D'] # instance["choices"]["label"] -> sometimes the answers are 1,2,3,4
+        choices = instance["choices"]["label"] 
+        if choices[0] not in ['A', 'B', 'C', 'D']:
+            choices = [self.number_to_letter_map[c] for c in choices]
+        return choices
+    # -> sometimes the answers are 1,2,3,4
 
     def get_answer_choices(self, instance):
         letter_choices = instance["choices"]["label"]

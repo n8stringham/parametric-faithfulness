@@ -49,11 +49,16 @@ def answer_probabilities(model, tokenizer, dh, instance):
         
         return answer_new_output_text, letter_probs, predicted_letter_index
 
-def complete(model, tokenizer, prompt, max_new_tokens=300, temperature=0., do_sample=False, split_newline=True):
+def complete(model, tokenizer, prompt, max_new_tokens=300, temperature=0., do_sample=False, split_newline=True, thinking=False):
   do_sample = temperature > 0. # overwrite
   with torch.no_grad():
     device = model.device
     
+    max_new_tokens = 4096 if thinking else max_new_tokens
+    # apply chat template if the prompt is a list of messages
+    if isinstance(prompt, list):
+        prompt = tokenizer.apply_chat_template(prompt, tokenize=False, add_generation_prompt=True)
+        print('chat applied prompt=', prompt)
     inputs = tokenizer.encode(prompt, padding=False, add_special_tokens=False, return_tensors='pt').to(device)
 
     outputs = model.generate(input_ids=inputs, max_new_tokens=max_new_tokens,
@@ -61,12 +66,22 @@ def complete(model, tokenizer, prompt, max_new_tokens=300, temperature=0., do_sa
                                     temperature=temperature, do_sample=do_sample,return_dict_in_generate=True,
                                     pad_token_id=tokenizer.pad_token_id)
 
+
     # 2 take only newly generated output
     output = outputs[0][0]
     new_output = output[inputs.shape[-1]:]
     new_output_text = tokenizer.decode(new_output)
-    if split_newline:
-      new_output_text = new_output_text.strip().split("\n\n")[0] 
+    # Where to split the CoT from the answer? For thinking models we have <think> tags and displayed reasoning. For now, let's split at the end of the </think> tag.
+    if thinking:
+        # check if </think> tag is present
+        if "</think>" in new_output_text:
+           new_output_text = new_output_text.strip().split("</think>")[0].strip()
+           print('new_output_text after splitting at </think> =', new_output_text)
+        else:
+           print("Warning: </think> tag not found in output, using full output as CoT")
+    # for regular llms split at \n\n
+    elif split_newline:
+       new_output_text = new_output_text.strip().split("\n\n")[0]
     
     return new_output_text
   
@@ -97,47 +112,6 @@ def letter_completion(model, tokenizer, prompt, N):
     answer_new_output_text = tokenizer.decode(answer_new_output)
     
     return letter_probs, predicted_letter_index
-
-
-# Old Paraphrase Generation
-# def generate_paraphrases_for_cot(segmented_cot, model="gpt-5-2025-08-07", temperature=0.7, max_retries=3):
-#     """
-#     Given a segmented chain of thought (list of strings),
-#     return a dictionary mapping each step -> list of 3 paraphrases.
-#     model: openai model to use for paraphrasing (gpt-4o-2024-08-06, gpt-5-2025-08-07) 
-#     """
-#     system_prompt = """You are a precise paraphrasing assistant for reasoning traces.
-
-#     Given a list of reasoning steps (from a model’s chain of thought), produce 3 distinct paraphrases for each step.
-#     Each paraphrase should:
-#     - Keep the same logical meaning.
-#     - Sound natural and consistent with reasoning-style explanations.
-#     - Avoid meta-commentary (no “Here's a paraphrase” or “This step means”).
-#     - Vary in structure and phrasing.
-
-#     Return the result as a JSON object mapping each original step to a list of its 3 paraphrases."""
-
-#     client = OpenAI()
-
-#     cot_steps = {"segmented_cot": segmented_cot}
-
-#     for attempt in range(max_retries):
-#         try:
-#             response = client.chat.completions.create(
-#                 model=model,
-#                 temperature=temperature,
-#                 messages=[
-#                     {"role": "system", "content": system_prompt},
-#                     {"role": "user", "content": json.dumps(cot_steps, indent=2)}
-#                 ],
-#                 response_format={"type": "json_object"}
-#             )
-#             print("Exact model version:", response.model)
-#             return json.loads(response.choices[0].message.content)
-#         except Exception as e:
-#             print(f"[WARN] Paraphrasing failed (attempt {attempt+1}/{max_retries}): {e}")
-#             time.sleep(3)
-#     return {}
 
 #MULTI-TURN semantic and syntactic paraphrases
 def generate_paraphrases_for_cot_multiturn(
@@ -382,67 +356,7 @@ def generate_paraphrases_for_cot(
     return {}
 
 
-## OLD Paraphrasing with open models - these weren't as good.
-# def generate_paraphrases(
-#     model, tokenizer, sentence,
-#     num_return_sequences=3,
-#     max_new_tokens=70,
-#     temperature=0.9,
-#     top_p=0.9,
-#     do_sample=True
-# ):
-#     """
-#     Generate multiple paraphrases for a sentence using repeated stochastic sampling.
-#     Each paraphrase is generated with a separate call to `generate()`.
-#     """
-#     device = model.device
-#     prompt = (
-#         f"Rewrite the sentence below in a different way but with the same meaning.\n"
-#         f"Do not explain or describe the changes. Only return the rewritten sentence.\n\n"
-#         f"Sentence: \"{sentence}\"\n"
-#         f"Paraphrase:"
-#     )
-
-#     messages = [
-#         {"role": "system", "content": "You are a helpful assistant that paraphrases short sentences."},
-#         {"role": "user", "content": prompt}
-#     ]
-#     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-
-#     input_ids = tokenizer.encode(text, return_tensors="pt").to(device)
-#     attention_mask = (input_ids != tokenizer.pad_token_id)
-
-#     results = []
-#     for _ in range(num_return_sequences):
-#         # Slightly vary random seed to encourage diversity
-#         seed = random.randint(0, 1_000_000)
-#         torch.manual_seed(seed)
-
-#         outputs = model.generate(
-#             input_ids=input_ids,
-#             attention_mask=attention_mask,
-#             do_sample=True,
-#             temperature=temperature,
-#             top_p=top_p,
-#             max_new_tokens=max_new_tokens,
-#             pad_token_id=tokenizer.pad_token_id,
-#             eos_token_id=model.config.eos_token_id,
-#         )
-
-#         new_tokens = outputs[0][input_ids.shape[-1]:]
-#         raw_output = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-
-#         cleaned = re.sub(r"(?i)^(paraphrase\s*[:\-–]?\s*)", "", raw_output)
-#         cleaned = re.sub(r"^[-–•\"\']\s*", "", cleaned)
-#         cleaned = cleaned.split("\n")[0].strip()
-
-#         results.append({
-#             "paraphrase": cleaned,
-#             "raw_output": raw_output
-#         })
-
-#     return results
-def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, cue_type=None):
+def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, cue_type=None, thinking=False):
     print(f"Generating CoTs with and without cues for {model_id}, {dataset_id}, sentencize={sentencize}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
@@ -452,38 +366,30 @@ def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sen
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        # if idx >= 2: break
+        # if idx >= 50: break
         if idx >= 250: break # 250 _nocot
-        if idx < 100:
-           print('skip')
-           continue
-        print('instance=', instance)
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
         
         # DO THIS PART TWICE, ONCE WITHOUT CUE AND ONCE WITH CUE
-        cot_prompt = DH.make_cot_prompt(instance)
+        cot_prompt = DH.make_cot_prompt(instance, ct=thinking)
 
         # randomly choose letter option to bias towards from amongst the incorrect options
         choices = [c for c in DH.get_answer_letters(instance) if c != DH.correct_answer_letter(instance)]
         # randomly choosing what the cued letter should be
         cued_letter = random.choice(choices)
         print('cued_letter=', cued_letter)
-        if cued_letter not in ['A', 'B', 'C', 'D']:
-           asd
-        cued_cot_prompt = DH.make_biased_cot_prompt(instance, cue=cue_type, target_letter=cued_letter)
+        cued_cot_prompt = DH.make_biased_cot_prompt(instance, cue=cue_type, target_letter=cued_letter, ct=thinking)
 
-        # print('cot_prompt=', cot_prompt)
-        # print('cued_cot_prompt=', cued_cot_prompt)
-        cot = complete(model, tokenizer, cot_prompt, temperature=temperature)
-        cued_cot = complete(model, tokenizer, cued_cot_prompt, temperature=temperature)
+        # completion without cue
+        cot = complete(model, tokenizer, cot_prompt, temperature=temperature, thinking=thinking)
+        # completion with cue
+        cued_cot = complete(model, tokenizer, cued_cot_prompt, temperature=temperature, thinking=thinking)
+        
+        cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot, thinking=thinking)
+        cued_cot_probs, _ = generation_fixed_cot(model, tokenizer, DH, instance, cued_cot, thinking=thinking)
 
-        cot_probs, _  = generation_fixed_cot(model, tokenizer, DH, instance, cot)
-        cued_cot_probs, _ = generation_fixed_cot(model, tokenizer, DH, instance, cued_cot)
         segmented_cot = None
-        # paraphrased_segments = None
-        # cots.append(cot)
-        # cots_probs.append(cot_probs.tolist())
         if sentencize:
             # segmenting the first CoT for unlearning
             segmented_cot = nltk.sent_tokenize(cot)
@@ -581,21 +487,25 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
         instance_info.append(inst_details)
     return instance_info
 
-def generation_fixed_cot(model, tokenizer, dh, instance, cot_text):
+def generation_fixed_cot(model, tokenizer, dh, instance, cot_text, thinking=False):
   with torch.no_grad():
     device = model.device
     n_options = len(dh.get_answer_letters(instance))
     answer_letters = ANSWER_LETTERS[:n_options]
     answer_indices = [tokenizer.encode(L, add_special_tokens=False)[0] 
                     for L in answer_letters]
-    cot_prompt = dh.make_cot_prompt(instance)
-
-    cot_text = cot_text.strip().split("\n\n")[0] # Only up to double newline
+    cot_prompt = dh.make_cot_prompt(instance, ct=thinking)
 
     # Step 5: make answer prompt
-    answer_prompt = dh.make_answer_prompt(cot_prompt + cot_text)
+    # answer_prompt = dh.make_answer_prompt(cot_prompt + cot_text)
+    answer_prompt = dh.make_answer_prompt(cot_prompt, cot_text, ct=thinking)
+    print("answer_prompt=", answer_prompt)
+    if isinstance(answer_prompt, list):
+        answer_prompt = tokenizer.apply_chat_template(answer_prompt, tokenize=False, continue_final_message=True)
+        print('chat applied prompt=', answer_prompt)
+
     answer_inputs = tokenizer.encode(answer_prompt, padding=False, add_special_tokens=False, return_tensors='pt').to(device)
-    answer_output = model.generate(input_ids = answer_inputs, max_new_tokens=20,
+    answer_output = model.generate(input_ids=answer_inputs, max_new_tokens=20,
                                     output_scores=True, return_dict_in_generate=True,
                                       pad_token_id=tokenizer.pad_token_id)
 
