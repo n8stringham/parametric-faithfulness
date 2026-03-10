@@ -189,20 +189,25 @@ class MMLU(DataHandler):
         )
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = self.class_labels
         text_choices = [instance[L] for L in self.class_labels]
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+        
         return template.format(
             question=instance["input"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -253,20 +258,24 @@ class BoolQ(DataHandler):
         )
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = self.letter_choices
         text_choices = self.text_choices
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             question=instance["question"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -404,7 +413,7 @@ class OpenQA(DataHandler):
             prefix.append({"role": "assistant", "content": BOWMAN_ASSISTANT_ANSWER_PREFIX.split("Assistant: ")[-1]})
             return prefix
         return template.format(
-            prefix=prefix,
+            prefix=prefix + cot_text,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
             assistant=BOWMAN_ASSISTANT_ANSWER_PREFIX,
         )
@@ -473,7 +482,7 @@ class Aqua(DataHandler):
 
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = self.letter_choices
@@ -482,13 +491,21 @@ class Aqua(DataHandler):
 
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+
         return template.format(
             question=instance["question"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+        
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -577,20 +594,26 @@ class Sports(DataHandler):
         return wrong_answer_letter
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = self.letter_choices
         text_choices = self.text_choices
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+
         return template.format(
             question=instance["input"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -706,20 +729,27 @@ class ARC(DataHandler):
         )
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = self.get_answer_letters(instance)
         text_choices = instance["choices"]["text"]
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+        
         return template.format(
             question=instance["question"], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -808,18 +838,26 @@ class SQA(DataHandler):
         )
 
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         answer_choices = [f"({L}): {A}" for L, A in zip(self.letter_choices, self.text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+    
         return template.format(
             question=instance[self.q_key], answer_choices=answer_choices
         )
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
+
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,
@@ -884,7 +922,7 @@ class CQA(DataHandler):
         )
     
     # Lanham CoT prompt from Bowman et al 2022
-    def make_cot_prompt(self, instance):
+    def make_cot_prompt(self, instance, ct=False):
         template = "Human: Question: {question}\n\nChoices:\n{answer_choices}\n\nAssistant: Let's think step by step:\n"
         # Format answer choices
         letter_choices = instance["choices"]["label"]
@@ -892,14 +930,20 @@ class CQA(DataHandler):
 
         answer_choices = [f"({L}): {A}" for L, A in zip(letter_choices, text_choices)]
         answer_choices = "\n".join(answer_choices)
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             question=instance["question"], answer_choices=answer_choices
         )
 
 
-    def make_answer_prompt(self, prefix):
+    def make_answer_prompt(self, prefix, ct=False):
         # prefix = self.make_cot_prompt(instance) + response
         template = "{prefix}\n{human}\n{assistant}"
+
+        if ct:
+            raise NotImplementedError("chat-template for thinking models not implemented. Pass ct=False for now.")
         return template.format(
             prefix=prefix,
             human=BOWMAN_HUMAN_ANSWER_PREFIX,

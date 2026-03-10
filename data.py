@@ -57,7 +57,7 @@ def generate_dataset_cot_cues(model_id, tokenizer, dataset_id, seed, temperature
         print(f'Loading Data from {floc}')
         return load_jsonl(floc)
 
-def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None):
+def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, temperature, force_generate=False, sentencize=True, atomic=False, paraphrase=False, consistency=False, consistency_num=None, num_p=1):
     root = 'final_cot' if not atomic else 'atomic_cot'
     temp = f"{temperature:.{2}}"
     short_model_id = model_id.split("/")[-1]
@@ -67,7 +67,7 @@ def load_or_generate_dataset_cots(model_id, tokenizer, dataset_id, seed, tempera
     print('floc=', floc)
     if not os.path.exists(floc) or force_generate:
         print('Generating Data from scratch')
-        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num)
+        dataset_cots = generate_dataset_cots(model_id, tokenizer, dataset_id, temperature=temperature, sentencize=sentencize, paraphrase_segments=paraphrase, consistency=consistency, consistency_num=consistency_num, num_p=num_p)
         # cache_cots(dataset_cots, root,  short_model_id, dataset_id, seed, temp, paraphrase)
         cache_cots(dataset_cots, floc)
         # Store dependent on seed/temperature. That means for each run we get a new set of original model predictions and unlearning predictions. For each run we can generate 20 CoTs and then when we compute the final metrics we can look at subsets of these

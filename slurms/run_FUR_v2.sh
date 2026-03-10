@@ -6,7 +6,7 @@
 #SBATCH --qos=
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:a100:1
-#SBATCH --time=10:00:00
+#SBATCH --time=1:00:00
 #SBATCH --mem=100GB
 #SBATCH --requeue
 #SBATCH -o logs/furV2n%j
@@ -14,24 +14,23 @@
 
 date
 # source conda and activate environment
-source 
-conda 
+# source conda.sh
+# conda activate path to conda env
 
 # HF Cache
-# mkdir -p /scratch/rai/vast1/u0879092/.cache/huggingface_cache
-# export TRANSFORMERS_CACHE="/scratch/rai/vast1/u0879092/.cache/huggingface_cache"
-export HF_DATASETS_CACHE=
-export HF_HOME=
+# mkdir -p "cache_path"
+export HF_DATASETS_CACHE=""
+export HF_HOME=""
 # module load cuda/12.1
 # nvidia-smi
 
 MODEL_NAME="meta-llama/Llama-3.2-3B-Instruct" 
 DATASET="openbook"
-DATASET="arc-challenge"
+# DATASET="arc-challenge"
 LR="3e-5"
 # NUM_P=0
-NUM_C=15
-SEED=1001
+NUM_C=5
+SEED=1002
 
 echo "Running model: $MODEL_NAME"
 echo "Dataset: $DATASET"
@@ -50,8 +49,9 @@ python furV2.py \
   --method npo_KL \
   --consistency_cot \
   --consistency_cot_num $NUM_C \
-  --seed $SEED
+  --seed $SEED \
+  # --new_cot \
   # --no_unlearn \
-  # --new_cot
-
+  # --paraphrase \
+  # --num_p 1 \
 date

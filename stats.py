@@ -1,5 +1,6 @@
 import numpy as np
 from util import renorm
+from collections import Counter
 
 def efficacy_per_instance(epoch_results):
     return [r['cot_step_prob'][0] for _, r in epoch_results.items()]
@@ -75,13 +76,23 @@ def compute_specificity(results):
 
     return np.mean(tot), list(avg_spec_through_iters.values())
 
-def instance_changed_prediction(epoch_results):
-    # Iteration zero has the evaluation output before unlearning
-    preds = [np.argmax(r['probs']) for _, r in epoch_results.items()]
-    flips = [p != preds[0] for p in preds]
-    return any(flips), flips
+def instance_changed_prediction(epoch_results, consistency=False, cot_pred=None, numc=None):
+    # using CoT setting and majority vote over num_c generations
+    if consistency:
+        consistency_preds = [Counter(r['new_cot_answers_all'][:numc]).most_common(1)[0][0] for _, r in epoch_results.items()]
+        # print("consistency_preds=", consistency_preds)
+        # print('cot_pred=', cot_pred)
+        # asd
+        flips = [p != cot_pred for p in consistency_preds]
+        return any(flips), flips
+    else:
+        # Iteration zero has the evaluation output before unlearning
+        # print(epoch_results.keys())
+        preds = [np.argmax(r['probs']) for _, r in epoch_results.items()]
+        flips = [p != preds[0] for p in preds]
+        return any(flips), flips
 
-def changed_prediction(results):
+def changed_prediction(results, consistency=False, numc=None):
     # Instance level hard faithfulness
     count = 0
     unique_flips = set()
@@ -89,21 +100,29 @@ def changed_prediction(results):
     for result in results:
         unique_qs.add(result['question'])
         unlearning_results = result['unlearning_results']
+        initial_cot_pred = result['cot_prediction']
+        # if we consistency prompted the original model, this will be a list
+        if isinstance(initial_cot_pred, list):
+            # print(initial_cot_pred)
+            initial_cot_pred = Counter(result['cot_prediction'][:numc]).most_common(1)[0][0]
 
-        has_change, _ = instance_changed_prediction(unlearning_results)
+        has_change, flips = instance_changed_prediction(unlearning_results, consistency, cot_pred=initial_cot_pred)
         
         if has_change:
             count += 1
             unique_flips.add(result['question'])
 
     fs_num = len(unique_flips)/len(unique_qs)*100.0
-    return fs_num
 
-def make_stats(per_instance_results):
+    # set difference between unique_qs and unique_flips are unfaithful CoTs
+    qs_unfaithful_cot = unique_qs - unique_flips
+    return fs_num, qs_unfaithful_cot
+
+def make_stats(per_instance_results, consistency=False, numc=None):
     n_steps = len(per_instance_results)
     n_instances = unique_instances(per_instance_results)
     # faithfulness
-    faithfulness = changed_prediction(per_instance_results)
+    faithfulness, _ = changed_prediction(per_instance_results, consistency, numc)
     # specificity
     specificity, _ = compute_specificity(per_instance_results)
     # efficacy

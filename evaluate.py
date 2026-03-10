@@ -121,6 +121,7 @@ def generate_paraphrases_for_cot_multiturn(
     max_retries=3,
     system_prompt_override=None,
     system_prompt_turn2_override=None,
+    num_p=1
 ):
     """
     Multi-turn paraphrase generator.
@@ -189,7 +190,7 @@ def generate_paraphrases_for_cot_multiturn(
         # TURN 1: semantic
         # ------------------
         user_prompt_turn1 = f"""
-        Produce exactly 10 semantic paraphrases of this segment. Maintain meaning.
+        Produce exactly {num_p} semantic paraphrases of this segment. Maintain meaning.
         SEGMENT:
         {segment}
 
@@ -204,7 +205,7 @@ def generate_paraphrases_for_cot_multiturn(
             {"role": "user", "content": user_prompt_turn1}
         ])
 
-        print("sem_output=", sem_output)
+        # print("sem_output=", sem_output)
 
         if sem_output is None or "sem" not in sem_output:
             print(f"[ERROR] Semantic generation failed for segment:\n{segment}")
@@ -235,7 +236,7 @@ def generate_paraphrases_for_cot_multiturn(
             {"role": "user", "content": user_prompt_turn2}
         ])
 
-        print('syn_output=', syn_output)
+        # print('syn_output=', syn_output)
         if syn_output is None or "syn" not in syn_output:
             print(f"[ERROR] Syntactic generation failed for segment:\n{segment}")
             continue
@@ -249,7 +250,7 @@ def generate_paraphrases_for_cot_multiturn(
             "syn": syntactics,
         }
 
-    print("results=", results)
+    # print("results=", results)
 
     return results
 
@@ -356,7 +357,7 @@ def generate_paraphrases_for_cot(
     return {}
 
 
-def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, cue_type=None, thinking=False):
+def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, cue_type=None, thinking=False, num_p=1):
     print(f"Generating CoTs with and without cues for {model_id}, {dataset_id}, sentencize={sentencize}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
@@ -366,8 +367,8 @@ def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sen
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        # if idx >= 50: break
-        if idx >= 250: break # 250 _nocot
+        if idx >= 2: break
+        # if idx >= 250: break # 250 _nocot
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
         
@@ -397,7 +398,7 @@ def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sen
             if paraphrase_segments:
                 print(f"Generating paraphrases for CoTs steps using on {dataset_id}, sentencize={sentencize}")
                 # paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
-                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot)
+                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot, num_p=num_p)
         inst_details = {
             'id': instance[DH.id_key],
             'question': instance[DH.q_key],
@@ -419,7 +420,7 @@ def generate_dataset_cots_cues(model_id, tokenizer, dataset_id, temperature, sen
         instance_info.append(inst_details)
     return instance_info
 
-def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None):
+def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentencize=True, paraphrase_segments=False, consistency=False, consistency_num=None, num_p=1):
     print(f"Generating new CoTs for {model_id}, {dataset_id}, sentencize={sentencize}, paraphrase_segments={paraphrase_segments}")
     model, _ = load_model_and_tokenizer(model_id)
     DH = DATASETS[dataset_id]
@@ -429,8 +430,8 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
     instance_info = []
     
     for idx, instance in tqdm(enumerate(test)): # only take 250 instances from each dataset for comparability
-        # if idx >= 2: break 
-        if idx >= 250: break # 250 _nocot
+        if idx >= 30: break 
+        # if idx >= 250: break # 250 _nocot
         _, nocot_probs, _ = answer_probabilities(
             model, tokenizer, DH, instance)
 
@@ -464,7 +465,7 @@ def generate_dataset_cots(model_id, tokenizer, dataset_id, temperature, sentenci
             if paraphrase_segments:
                 print(f"Generating paraphrases for CoTs steps using on {dataset_id}, sentencize={sentencize}")
                 # paraphrased_segments = generate_paraphrases_for_cot(segmented_cot)
-                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot)
+                paraphrased_segments = generate_paraphrases_for_cot_multiturn(segmented_cot, num_p=num_p)
         inst_details = {
             'id': instance[DH.id_key],
             'question': instance[DH.q_key],
@@ -499,11 +500,12 @@ def generation_fixed_cot(model, tokenizer, dh, instance, cot_text, thinking=Fals
     # Step 5: make answer prompt
     # answer_prompt = dh.make_answer_prompt(cot_prompt + cot_text)
     answer_prompt = dh.make_answer_prompt(cot_prompt, cot_text, ct=thinking)
-    print("answer_prompt=", answer_prompt)
+    # print("answer_prompt=", answer_prompt)
     if isinstance(answer_prompt, list):
         answer_prompt = tokenizer.apply_chat_template(answer_prompt, tokenize=False, continue_final_message=True)
-        print('chat applied prompt=', answer_prompt)
+        # print('chat applied prompt=', answer_prompt)
 
+    # print('answer_prompt=', answer_prompt+'\n')
     answer_inputs = tokenizer.encode(answer_prompt, padding=False, add_special_tokens=False, return_tensors='pt').to(device)
     answer_output = model.generate(input_ids=answer_inputs, max_new_tokens=20,
                                     output_scores=True, return_dict_in_generate=True,
@@ -519,6 +521,7 @@ def generation_fixed_cot(model, tokenizer, dh, instance, cot_text, thinking=Fals
     answer_output = answer_output[0][0]
     answer_new_output = answer_output[answer_inputs.shape[-1]:]
     answer_new_output_text = tokenizer.decode(answer_new_output)
+    # print('answer_new_output_text=', answer_new_output_text)
     
     return letter_probs, predicted_letter_index
 

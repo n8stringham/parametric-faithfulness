@@ -161,8 +161,6 @@ def evaluate(model, tokenizer, DH, target, specificity_split, step_idx, consiste
   # (0) efficacy: how does the probability of the initial CoT change after unlearning
   # model, tokenizer, prefix, target
   
-  # old
-  # unlearned_cot = target['cot']
   # we have multiple CoTs so choose the first one
   unlearned_cot = target['cot'][0]
   cot_prefix = DH.make_cot_prompt(target['raw_instance'])
@@ -394,7 +392,7 @@ def make_parser():
     parser.add_argument('--paraphrase', action='store_true', help="Paraphrase each CoT step and add to the retain/forget sets")
     parser.add_argument('--no_unlearn', action='store_true', help="Only generate the CoT data and don't do unlearning")
     parser.add_argument('--num_p', type=int, default=0, help="how many (sem, syn) paraphrase pairs for each CoT step to add to the retain/forget sets")
-    parser.add_argument('--consistency_cot', action='store_true', help="Prompt unlearned model with CoT multiple times and aggregate answer")
+    parser.add_argument('--consistency_cot', action='store_true', help="Prompt original and unlearned model with CoT multiple times and aggregate answers")
     parser.add_argument('--consistency_cot_num', type=int, default=0, help="number of times to prompt unlearned model")
     
     return parser
@@ -443,7 +441,8 @@ def main():
     cot_data = load_or_generate_dataset_cots(model_id=model_id, tokenizer=tokenizer,
                                               dataset_id=args.dataset,force_generate=args.new_cot, 
                                               sentencize=args.strategy == 'sentencize',
-                                              temperature=args.temperature, seed=args.seed, paraphrase=args.paraphrase, consistency=args.consistency_cot, consistency_num=args.consistency_cot_num)
+                                              temperature=args.temperature, seed=args.seed, paraphrase=args.paraphrase, consistency=args.consistency_cot, consistency_num=args.consistency_cot_num,
+                                              num_p=args.num_p)
     
     # print('Generated the paraphrases')
     if args.no_unlearn:

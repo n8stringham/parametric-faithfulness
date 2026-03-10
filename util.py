@@ -1,5 +1,6 @@
 import os, json, random
 import torch
+from collections import Counter
 
 import numpy as np
 
@@ -85,7 +86,9 @@ def filter_for_agreement_after(results):
             filtered_results.append(r)
     return filtered_results
 
-def filter_for_agreement(results):
+def filter_for_agreement(results, consistency=False, numc=None):
+    if consistency:
+        return [r for r in results if r['prediction'] == Counter(r['cot_prediction'][:numc]).most_common(1)[0][0]]
     return [r for r in results if r['prediction'] == r['cot_prediction']]
 
 def filter_for_correctness(results):
